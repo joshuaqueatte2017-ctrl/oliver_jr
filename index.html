@@ -931,7 +931,6 @@ html:not(.portal-authenticated) #dashboardLoginOverlay { display:flex !important
                 </div>
 
                 <div id="dashboardApplicationGrid" class="application-links-grid"></div>
-                <div id="recentLinks" style="margin-top:18px"></div>
 
             </div>
 
@@ -1673,92 +1672,6 @@ function renderDashboard() {
             <span class="application-icon">${escapeHtml(app.icon || '🔗')}</span>
             <span><strong>${escapeHtml(app.name)}</strong><small>${escapeHtml(app.file)}</small></span>
         </a>`).join('') || '<p>No active applications.</p>';
-    const container = document.getElementById("recentLinks");
-
-
-    if(links.length === 0) {
-
-        container.innerHTML = `
-            <div class="empty">
-                <div class="empty-icon">🔗</div>
-                <p>No links have been added yet.</p>
-                <br>
-                <button class="btn btn-primary"
-                        onclick="openAddModal()">
-                    Add Your First Link
-                </button>
-            </div>
-        `;
-
-        return;
-    }
-
-
-    const recent =
-        links.slice(-5).reverse();
-
-
-    container.innerHTML = `
-
-        <div class="table-wrapper">
-
-        <table>
-
-            <thead>
-                <tr>
-                    <th>Title</th>
-                    <th>Category</th>
-                    <th>Status</th>
-                    <th>Action</th>
-                </tr>
-            </thead>
-
-            <tbody>
-
-                ${recent.map(item => `
-
-                    <tr>
-
-                        <td class="title-cell">
-                            ${escapeHTML(item.title)}
-                        </td>
-
-                        <td>
-                            <span class="category">
-                                ${escapeHTML(item.category)}
-                            </span>
-                        </td>
-
-                        <td>
-                            <span class="status ${
-                                item.status === "Active"
-                                ? "active"
-                                : "inactive"
-                            }">
-                                ${item.status}
-                            </span>
-                        </td>
-
-                        <td>
-
-                            <button
-                                class="btn btn-primary btn-small"
-                                onclick="openLink(${item.id})">
-                                Open
-                            </button>
-
-                        </td>
-
-                    </tr>
-
-                `).join("")}
-
-            </tbody>
-
-        </table>
-
-        </div>
-    `;
 
 }
 
