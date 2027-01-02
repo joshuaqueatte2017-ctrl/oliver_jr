@@ -949,7 +949,7 @@ html:not(.portal-authenticated) #dashboardLoginOverlay { display:flex !important
 
                 </div>
 
-                <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button class="btn btn-primary" onclick="syncApplications()">Synchronize Applications</button><button class="btn btn-primary" onclick="exportCatalog()">Export Catalogue</button><button class="btn btn-primary" onclick="this.nextElementSibling.click()">Import Catalogue</button><input type="file" accept=".json,application/json" hidden onchange="importCatalog(this)"></div><p class="catalog-status" role="status" style="margin:8px 0;color:#475569">Embedded fallback catalogue — awaiting synchronization.</p><div id="dashboardApplicationGrid" class="application-links-grid"></div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button class="btn btn-primary" onclick="syncApplications()">Synchronize Applications</button><button class="btn btn-primary" onclick="githubSettings()">Connect GitHub</button><button class="btn" onclick="resolveCatalogue()">Discard Pending Edits</button><button class="btn btn-primary" onclick="exportCatalog()">Export Catalogue</button></div><p class="catalog-status" role="status" style="margin:8px 0;color:#475569">Embedded fallback catalogue — awaiting synchronization.</p><div id="dashboardApplicationGrid" class="application-links-grid"></div>
 
             </div>
 
@@ -968,7 +968,7 @@ html:not(.portal-authenticated) #dashboardLoginOverlay { display:flex !important
                     </div>
                 </div>
 
-                <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button class="btn btn-primary" onclick="syncApplications()">Synchronize Applications</button><button class="btn btn-primary" onclick="exportCatalog()">Export Catalogue</button><button class="btn btn-primary" onclick="this.nextElementSibling.click()">Import Catalogue</button><input type="file" accept=".json,application/json" hidden onchange="importCatalog(this)"></div><p class="catalog-status" role="status" style="margin:8px 0;color:#475569">Embedded fallback catalogue — awaiting synchronization.</p><div class="application-actions">
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button class="btn btn-primary" onclick="syncApplications()">Synchronize Applications</button><button class="btn btn-primary" onclick="githubSettings()">Connect GitHub</button><button class="btn" onclick="resolveCatalogue()">Discard Pending Edits</button><button class="btn btn-primary" onclick="exportCatalog()">Export Catalogue</button></div><p class="catalog-status" role="status" style="margin:8px 0;color:#475569">Embedded fallback catalogue — awaiting synchronization.</p><div class="application-actions">
                     <button class="btn app-btn-add" onclick="openApplicationModal()">＋ Add New Application</button>
                     <button class="btn app-btn-activate" onclick="setSelectedApplicationsStatus('Active')">✓ Activate</button>
                     <button class="btn app-btn-deactivate" onclick="setSelectedApplicationsStatus('Inactive')">⏸ Deactivate</button>
@@ -1419,27 +1419,55 @@ function validateCatalog(data) {
   return {id:a.id,name:a.name,file:a.file,icon:typeof a.icon === 'string' ? a.icon : '🔗',status:a.status};
  });
 }
-async function syncApplications() {
- if(catalogBusy) return;
- if(catalogDirty && !confirm('Replace unpublished edits with the online catalogue? Export first to keep them.')) return;
- catalogBusy = true; catalogStatus('Synchronizing…');
- try {
-  const response = await fetch('./applications.json', {cache:'no-store'});
-  if(!response.ok) throw Error('HTTP '+response.status);
-  const next = validateCatalog(await response.json());
-  if(catalogDirty && !confirm('Apply downloaded catalogue and discard unpublished edits?')) {catalogStatus('Unpublished edits — export to publish.'); return;}
-  const changed = JSON.stringify(applications) !== JSON.stringify(next);
-  applications = next; catalogDirty = false;
-  if (changed) { renderDashboard(); renderApplications(); }
-  catalogStatus('Last synchronized: '+new Date().toLocaleString()+' | '+applications.length+' applications');
- } catch(e) {catalogStatus('Synchronization failed: '+e.message+' — current list retained. Use hosted HTTP(S).');}
- finally {catalogBusy = false;}
+const githubAPI = 'https://api.github.com/repos/joshuaqueatte2017-ctrl/oliver_jr/contents/applications.json';
+const pendingKey = 'applicationCataloguePendingV2';
+let githubToken = '', baseSha = null, revision = 0;
+try { const pending = JSON.parse(localStorage.getItem(pendingKey)); if(pending){applications=validateCatalog(pending.apps);baseSha=pending.sha;catalogDirty=true;} } catch(e) {}
+function persistPending(){try{localStorage.setItem(pendingKey,JSON.stringify({apps:applications,sha:baseSha}));return true;}catch(e){return false;}}
+async function githubSettings(){
+ if(location.protocol === "file:" || ["localhost","127.0.0.1"].includes(location.hostname)){alert("This is the local backup. Make changes on the online dashboard.");return;}
+ const token=prompt('Enter your GitHub fine-grained access token (Contents: Read and write). It is kept only in memory until logout or reload.');
+ if(!token || !token.trim()) return;
+ githubToken=token.trim(); await syncApplications();
 }
+async function githubRequest(method='GET',body){
+ const headers={Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'};
+ if(githubToken) headers.Authorization='Bearer '+githubToken;
+ if(body) headers['Content-Type']='application/json';
+ const response=await fetch(githubAPI+(method==='GET'?'?ref=main':''),{method,headers,cache:'no-store',body:body?JSON.stringify(body):undefined});
+ if(!response.ok) throw Error('GitHub HTTP '+response.status);
+ return response.json();
+}
+function decodeCatalogue(content){return validateCatalog(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(content),c=>c.charCodeAt(0)))));}
+function encodeCatalogue(apps){const bytes=new TextEncoder().encode(JSON.stringify(apps,null,2)+'\n');let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);return btoa(binary);}
+async function syncApplications(){
+ if(catalogBusy || !document.documentElement.classList.contains('portal-authenticated')) return;
+ if(["localhost","127.0.0.1"].includes(location.hostname)){
+ catalogBusy=true;try{const r=await fetch('./applications.json',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);applications=validateCatalog(await r.json());renderDashboard();renderApplications();catalogStatus('Local backup catalogue — read only');}catch(e){catalogStatus('Local catalogue unavailable: '+e.message);}finally{catalogBusy=false;}return;
+ }
+ if(catalogDirty && !githubToken){catalogStatus('Pending changes — connect GitHub to publish automatically.');return;}
+ catalogBusy=true;catalogStatus('Synchronizing…');
+ try{
+ const remote=await githubRequest(); const next=decodeCatalogue(remote.content);
+ if(catalogDirty){
+ if(!baseSha || baseSha!==remote.sha){catalogStatus('Conflict: online catalogue changed or baseline unavailable. Export your pending edits before resolving.');return;}
+ const currentRevision=revision; const snapshot=validateCatalog(applications);
+ const result=await githubRequest('PUT',{message:'Automatically update application catalogue',content:encodeCatalogue(snapshot),sha:remote.sha,branch:'main'});
+ baseSha=result.content.sha;
+ if(currentRevision===revision){catalogDirty=false;localStorage.removeItem(pendingKey);}else{persistPending();}
+ }else{baseSha=remote.sha;if(JSON.stringify(applications)!==JSON.stringify(next)){applications=next;renderDashboard();renderApplications();}}
+ catalogStatus(catalogDirty?'Pending changes — retrying shortly.':'Synchronized: '+new Date().toLocaleString()+' | '+applications.length+' applications');
+ }catch(e){catalogStatus('Synchronization failed: '+e.message+' — current list retained.');}
+ finally{catalogBusy=false;}
+}
+function resolveCatalogue(){if(!catalogDirty)return; if(!confirm('Discard pending local edits and reload the online catalogue? Export a backup first.'))return;catalogDirty=false;baseSha=null;localStorage.removeItem(pendingKey);syncApplications();}
+setInterval(syncApplications,30000);
+window.addEventListener('online',syncApplications);
 function exportCatalog() {
- try { const data = validateCatalog(applications); const url = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)+'\n'],{type:'application/json'})); const a=document.createElement('a'); a.href=url; a.download='applications.json'; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000); catalogStatus('Exported — replace applications.json in GitHub and commit to publish.'); } catch(e){alert(e.message);}
+ try { const data = validateCatalog(applications); const url = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)+'\n'],{type:'application/json'})); const a=document.createElement('a'); a.href=url; a.download='applications.json'; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000); catalogStatus('Catalogue backup exported.'); } catch(e){alert(e.message);}
 }
 async function importCatalog(input) {
- try {if(!input.files[0]) return; const next=validateCatalog(JSON.parse(await input.files[0].text())); if(!confirm('Replace current list with imported catalogue?')) return; applications=next; saveApplications(); renderApplications();} catch(e){alert('Import failed: '+e.message);} finally {input.value='';}
+ try {if(!input.files[0]) return; if(!canEditCatalogue()) return; const next=validateCatalog(JSON.parse(await input.files[0].text())); if(!confirm('Replace current list with imported catalogue?')) return; applications=next; saveApplications(); renderApplications();} catch(e){alert('Import failed: '+e.message);} finally {input.value='';}
 }
 /* =========================================================
    INITIALIZE
@@ -1510,9 +1538,17 @@ function showPage(page, button) {
    APPLICATION MANAGEMENT
 ========================================================= */
 
+function canEditCatalogue(){
+ if(location.protocol === "file:" || ["localhost","127.0.0.1"].includes(location.hostname)){alert("Local backup is read-only. Make changes on the online dashboard.");return false;}
+ if(!baseSha){alert("Wait for online synchronization before editing.");return false;}
+ if(!githubToken){const token=prompt("Connect GitHub to automatically publish changes. Enter your repository access token (Contents: Read and write). It is kept in memory only.");if(!token || !token.trim())return false;githubToken=token.trim();}
+ return true;
+}
 function saveApplications() {
-    catalogDirty = true;
-    catalogStatus("Unpublished edits — export applications.json and commit to GitHub.");
+    catalogDirty = true; revision++;
+    if(!persistPending()) alert("Local backup could not be saved. Export a backup before closing.");
+    catalogStatus("Pending automatic publication…");
+    syncApplications();
     renderDashboard();
 }
 
@@ -1547,7 +1583,7 @@ function renderApplications() {
         </tr>
     `).join('');
 
-    grid.innerHTML = applications.map(renderApplicationCard).join('') || '<div class="empty"><p>No applications.</p></div>';
+    grid.innerHTML = applications.filter(app => app.status === 'Active').map(renderApplicationCard).join('') || '<div class="empty"><p>No applications.</p></div>';
 
     const selectAll = document.getElementById('selectAllApplications');
     if(selectAll) selectAll.checked = false;
@@ -1569,6 +1605,7 @@ function getSelectedApplicationIds() {
 }
 
 function setSelectedApplicationsStatus(status) {
+    if(!canEditCatalogue())return;
     const ids = getSelectedApplicationIds();
     if(!ids.length) { alert('Select at least one application.'); return; }
     applications.forEach(app => { if(ids.includes(app.id)) app.status = status; });
@@ -1583,6 +1620,7 @@ function editSelectedApplication() {
 }
 
 function deleteSelectedApplications() {
+    if(!canEditCatalogue())return;
     const ids = getSelectedApplicationIds();
     if(!ids.length) { alert('Select at least one application.'); return; }
     if(!confirm(`Delete ${ids.length} selected application${ids.length > 1 ? 's' : ''}?`)) return;
@@ -1598,6 +1636,7 @@ function openApplication(id) {
 }
 
 function openApplicationModal(id = null) {
+    if(!canEditCatalogue())return;
     const app = id == null ? null : applications.find(item => item.id === id);
     document.getElementById('applicationModalTitle').textContent = app ? 'Edit Application' : 'Add New Application';
     document.getElementById('applicationEditId').value = app ? app.id : '';
@@ -1617,6 +1656,7 @@ function editApplication(id) {
 }
 
 function deleteApplication(id) {
+    if(!canEditCatalogue())return;
     const app = applications.find(item => item.id === id);
     if(!app) return;
     if(!confirm(`Delete "${app.name}"?`)) return;
@@ -1627,6 +1667,7 @@ function deleteApplication(id) {
 
 document.getElementById('applicationForm').addEventListener('submit', function(e) {
     e.preventDefault();
+    if(!canEditCatalogue())return;
     const id = document.getElementById('applicationEditId').value;
     const data = {
         name: document.getElementById('applicationName').value.trim(),
@@ -2372,9 +2413,10 @@ document
     const newlyAuthenticated = !document.documentElement.classList.contains('portal-authenticated');
     document.documentElement.classList.add('portal-authenticated');
     document.getElementById('dashboardLoginOverlay').style.display = 'none';
-    if (newlyAuthenticated && !catalogDirty) syncApplications();
+    if (newlyAuthenticated) syncApplications();
   }
   function showLogin(message) {
+    githubToken = '';
     document.documentElement.classList.remove('portal-authenticated');
     document.getElementById('dashboardLoginOverlay').style.display = 'flex';
     ['linkModal','applicationModal','dashboardChangePasswordModal'].forEach(function(id) {
