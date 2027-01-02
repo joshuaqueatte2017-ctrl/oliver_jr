@@ -1684,7 +1684,7 @@ function saveData() {
 
 function renderDashboard() {
 
-    // Dashboard statistics must reflect the Applications shown on the dashboard.
+    // Dashboard statistics summarize the full catalogue; cards show active applications only.
     // Keep the existing dashboard design and all existing data/functions unchanged.
     const statsSource = applications;
 
@@ -1715,7 +1715,7 @@ function renderDashboard() {
 
 
     const dashboardGrid = document.getElementById('dashboardApplicationGrid');
-    dashboardGrid.innerHTML = applications.map(renderApplicationCard).join('') || '<p>No applications.</p>';
+    dashboardGrid.innerHTML = applications.filter(app => app.status === 'Active').map(renderApplicationCard).join('') || '<p>No active applications. Activate an application in Applications to display it here.</p>';
 
 }
 
